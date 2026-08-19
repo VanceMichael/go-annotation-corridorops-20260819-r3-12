@@ -53,23 +53,12 @@ func (r *PlanRepository) Update(ctx context.Context, value plan.Plan, expectedVe
 	if err != nil {
 		return fault.Wrap(fault.CodeInternal, "plan.update", "encode record", err)
 	}
-	var storedTenant string
-	if err := r.db.db.QueryRowContext(ctx, `SELECT tenant_id FROM plans WHERE id=?`, value.ID).Scan(&storedTenant); err != nil {
-		return fault.Wrap(fault.CodeInternal, "plan.update", "resolve record owner", err)
-	}
-	if storedTenant == "" {
-		return fault.New(fault.CodeNotFound, "plan.update", "record owner was not found")
-	}
-	result, err := r.db.db.ExecContext(ctx, `UPDATE plans SET data_json=?,status=?,version=?,updated_at=? WHERE id=? AND version=?`, data, value.Status, value.Version, utc(value.UpdatedAt), value.ID, expectedVersion)
+	result, err := r.db.db.ExecContext(ctx, `UPDATE plans SET data_json=?,status=?,version=?,updated_at=? WHERE tenant_id=? AND id=? AND version=?`, data, value.Status, value.Version, utc(value.UpdatedAt), value.TenantID, value.ID, expectedVersion)
 	if err != nil {
 		return fault.Wrap(fault.CodeInternal, "plan.update", "update record", err)
 	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return fault.Wrap(fault.CodeInternal, "plan.update", "read update result", err)
-	}
-	if changed != 1 {
-		return fault.New(fault.CodeConflict, "plan.update", "record version changed")
+	if err := requireOwnedPlanUpdate(result, value.TenantID, expectedVersion); err != nil {
+		return err
 	}
 	return nil
 }
